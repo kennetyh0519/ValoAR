@@ -1,4 +1,4 @@
-# VALO-CAM // 手機相機特戰射擊 Prototype
+# VALO-AR // 手機相機特戰射擊 Prototype
 
 透過手機鏡頭遊玩的特戰英豪風格 AR 射擊原型：
 - **第一人稱手持槍枝**：支援 Vandal / Phantom / Sheriff 與即時 **左手 / 右手切換**
