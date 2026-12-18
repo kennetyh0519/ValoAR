@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f1923" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>VALO-AR // 手機相機特戰射擊 Prototype</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="game-root">
+    <!-- Camera Video Background -->
+    <video id="camera-video" autoplay playsinline muted></video>
+
+    <!-- Main Fullscreen Canvas: Simulated range / Hitboxes / Tracers / Floating Damage / Impact FX -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Screen Edge Vignette & Movement Blur/Warning Feedback -->
+    <div id="move-vignette"></div>
+
+    <!-- Center Crosshair Overlay (Canvas for crisp pixel-aligned Valorant crosshair + Image option) -->
+    <div id="crosshair-layer" aria-hidden="true">
+      <canvas id="crosshair-canvas" width="220" height="220"></canvas>
+      <img id="crosshair-custom-img" alt="custom crosshair" />
+      <div id="hitmarker" class="hidden">
+        <span class="hm-line hm-tl"></span>
+        <span class="hm-line hm-tr"></span>
+        <span class="hm-line hm-bl"></span>
+        <span class="hm-line hm-br"></span>
+      </div>
+    </div>
+
+    <!-- First-Person Weapon Viewmodel (Supports Left / Right Hand Flip) -->
+    <div id="weapon-stage" class="hand-right">
+      <div id="weapon-bob">
+        <div id="weapon-recoil">
+          <div id="muzzle-flash"></div>
+          <div id="weapon-svg-host"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TOP HUD BAR -->
+    <header id="hud-top">
+      <div class="hud-left-controls">
+        <button id="btn-mode" class="hud-chip active" title="切換真實相機 / 模擬靶場">
+          <span class="chip-dot"></span>
+          <span id="mode-label">模擬靶場</span>
+        </button>
+        <button id="btn-hand" class="hud-chip" title="切換左手 / 右手持槍">
+          <span id="hand-label">右手持槍</span>
+        </button>
+        <button id="btn-hitbox" class="hud-chip active" title="顯示頭/身體/腳判定框">
+          <span>判定框: 開</span>
+        </button>
+      </div>
+
+      <!-- Target Status & Score -->
+      <div id="target-hud">
+        <div class="target-header">
+          <span id="target-name">TARGET // 標靶</span>
+          <span id="kill-counter">KILLS: 0</span>
+        </div>
+        <div class="hp-bar-wrap">
+          <div class="hp-bar-bg">
+            <div id="hp-fill" style="width: 100%"></div>
+            <div id="shield-fill" style="width: 100%"></div>
+          </div>
+          <span id="hp-text">150</span>
+        </div>
+        <div id="zone-legend">
+          <span class="zl-head">頭 <b id="dmg-head-val">160</b></span>
+          <span class="zl-body">身 <b id="dmg-body-val">40</b></span>
+          <span class="zl-legs">腳 <b id="dmg-legs-val">34</b></span>
+        </div>
+      </div>
+
+      <div class="hud-right-controls">
+        <button id="btn-crosshair" class="hud-chip accent" title="匯入與自訂準星">
+          準星樣式
+        </button>
+        <button id="btn-sensor" class="hud-chip" title="位移偵測設定與權限">
+          位移偵測
+        </button>
+        <button id="btn-flip-cam" class="hud-chip hidden" title="切換前/後鏡頭">
+          翻轉鏡頭
+        </button>
+      </div>
+    </header>
+
+    <!-- AI / Camera Status Banner -->
+    <div id="status-toast" class="hidden"></div>
+
+    <!-- Movement / Displacement Stability Telemetry (Valorant-style Shooting Error Graph) -->
+    <section id="motion-panel">
+      <div class="motion-header">
+        <span id="motion-badge" class="badge-still">靜止精準</span>
+        <span id="motion-source">IMU + 視覺</span>
+      </div>
+      <canvas id="motion-graph" width="150" height="44"></canvas>
+      <div class="motion-footer">
+        <span id="motion-value">位移: 0.00</span>
+        <button id="btn-sim-move" class="mini-toggle" title="按住或切換模擬走路移動 (鍵盤 WASD 也可)">
+          模擬移動: 關
+        </button>
+      </div>
+    </section>
+
+    <!-- Hit Stats Breakdown (Head / Body / Legs / Misses) -->
+    <aside id="combat-stats">
+      <div class="stat-row">
+        <span class="stat-dot dot-head"></span>
+        <span>爆頭</span>
+        <b id="stat-head">0</b>
+      </div>
+      <div class="stat-row">
+        <span class="stat-dot dot-body"></span>
+        <span>身體</span>
+        <b id="stat-body">0</b>
+      </div>
+      <div class="stat-row">
+        <span class="stat-dot dot-legs"></span>
+        <span>腳部</span>
+        <b id="stat-legs">0</b>
+      </div>
+      <div class="stat-row">
+        <span class="stat-dot dot-miss"></span>
+        <span>偏移/未中</span>
+        <b id="stat-miss">0</b>
+      </div>
+    </aside>
+
+    <!-- Valorant-Style Kill Banner -->
+    <div id="kill-banner" class="hidden">
+      <div class="kb-diamond">
+        <span id="kb-icon">☠</span>
+      </div>
+      <div class="kb-text" id="kb-text">KILL</div>
+    </div>
+
+    <!-- BOTTOM CONTROLS & AMMO -->
+    <footer id="hud-bottom">
+      <!-- Weapon Selector -->
+      <div class="weapon-bar">
+        <button class="weapon-pill active" data-weapon="vandal">
+          <span class="wp-name">VANDAL</span>
+          <span class="wp-sub">160 / 40 / 34</span>
+        </button>
+        <button class="weapon-pill" data-weapon="phantom">
+          <span class="wp-name">PHANTOM</span>
+          <span class="wp-sub">156 / 39 / 33</span>
+        </button>
+        <button class="weapon-pill" data-weapon="sheriff">
+          <span class="wp-name">SHERIFF</span>
+          <span class="wp-sub">159 / 55 / 46</span>
+        </button>
+      </div>
+
+      <!-- Ammo Center Display -->
+      <div id="ammo-box">
+        <div class="ammo-numbers">
+          <span id="ammo-cur">25</span>
+          <span class="ammo-sep">/</span>
+          <span id="ammo-max">25</span>
+        </div>
+        <div id="reload-bar"><div id="reload-fill"></div></div>
+        <div class="ammo-hint" id="weapon-active-name">VANDAL // 靜止開槍無偏移</div>
+      </div>
+
+      <!-- Fire & Reload Action Buttons -->
+      <div class="action-pad">
+        <button id="btn-reload" class="btn-circle-sub" aria-label="換彈">
+          <span>R</span>
+          <small>換彈</small>
+        </button>
+        <button id="btn-fire" class="btn-fire" aria-label="開火">
+          <span class="fire-ring"></span>
+          <span class="fire-label">FIRE</span>
+        </button>
+      </div>
+    </footer>
+
+    <!-- Start / Welcome Overlay (Ensures User Gesture for Audio + Camera + iOS Motion Permission) -->
+    <div id="start-overlay">
+      <div class="start-card">
+        <div class="start-tag">PROTOTYPE // AR TACTICAL FPS</div>
+        <h1>VALO-CAM <span>特戰實境</span></h1>
+        <p class="start-desc">
+          透過手機鏡頭偵測人形（頭 / 身體 / 腳三區傷害判定），結合加速度與視覺位移感測——<strong>開槍時必須靜止</strong>，移動射擊將觸發真實彈道偏移。
+        </p>
+
+        <div class="start-features">
+          <div class="sf-item">
+            <b>三區塊傷害</b>
+            <span>頭 160 / 身體 40 / 腳 34，需準星命中才計傷</span>
+          </div>
+          <div class="sf-item">
+            <b>位移彈道偏移</b>
+            <span>手機位移偵測 (IMU + 光流)，移動開槍準度大幅擴散</span>
+          </div>
+          <div class="sf-item">
+            <b>特戰準星匯入</b>
+            <span>支援原生 Valorant 準星代碼、JSON 與自訂圖片</span>
+          </div>
+          <div class="sf-item">
+            <b>左右手切換</b>
+            <span>第一人稱手持槍枝即時切換左手 / 右手視角</span>
+          </div>
+        </div>
+
+        <div class="start-actions">
+          <button id="btn-start-camera" class="btn-primary">
+            啟動手機相機遊玩 (AI 人形偵測)
+          </button>
+          <button id="btn-start-sim" class="btn-secondary">
+            進入模擬靶場測試 (無需相機 / 桌機推薦)
+          </button>
+        </div>
+        <p class="start-note">
+          提示：手機開啟相機與位移感測需使用 HTTPS 或 localhost；桌機可使用滑鼠瞄準、空白鍵/左鍵開槍、WASD 模擬移動。
+        </p>
+      </div>
+    </div>
+
+    <!-- CROSSHAIR STUDIO MODAL -->
+    <div id="modal-crosshair" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-backdrop"></div>
+      <div class="modal-panel">
+        <div class="modal-header">
+          <h2>準星樣式 // CROSSHAIR STUDIO</h2>
+          <button class="modal-close" data-close="modal-crosshair">✕</button>
+        </div>
+        <div class="modal-body">
+          <!-- Live Preview -->
+          <div class="ch-preview-stage">
+            <canvas id="ch-preview-canvas" width="220" height="140"></canvas>
+            <img id="ch-preview-img" alt="preview" />
+            <span class="ch-preview-badge">即時預覽</span>
+          </div>
+
+          <!-- Presets -->
+          <div class="form-group">
+            <label>快速套用職業預設樣式</label>
+            <div class="preset-grid" id="ch-presets"></div>
+          </div>
+
+          <!-- Import Valorant Code / JSON -->
+          <div class="form-group">
+            <label for="ch-code-input">匯入特戰英豪準星代碼 (0;P;...) 或 JSON</label>
+            <div class="code-row">
+              <textarea id="ch-code-input" rows="2" placeholder="貼上 Valorant 準星代碼，例如：0;P;c;5;h;0;f;0;0l;4;0o;2;0a;1;0f;0;1b;0"></textarea>
+            </div>
+            <div class="btn-row">
+              <button id="btn-import-code" class="btn-primary-sm">匯入代碼 / JSON</button>
+              <button id="btn-export-code" class="btn-ghost-sm">複製目前代碼</button>
+            </div>
+            <div id="ch-import-msg" class="form-hint"></div>
+          </div>
+
+          <!-- Import Custom Image (PNG / SVG) -->
+          <div class="form-group">
+            <label>或匯入自訂準星圖片 (PNG / SVG / WebP)</label>
+            <div class="btn-row">
+              <label class="btn-ghost-sm file-btn">
+                選擇圖片檔案
+                <input type="file" id="ch-file-input" accept="image/png,image/svg+xml,image/webp,image/gif" hidden />
+              </label>
+              <button id="btn-clear-img" class="btn-ghost-sm">清除圖片 (回到向量準星)</button>
+            </div>
+          </div>
+
+          <!-- Quick Sliders -->
+          <div class="sliders-grid">
+            <div class="slider-item">
+              <label>顏色</label>
+              <input type="color" id="ch-color" value="#00f5d4" />
+            </div>
+            <div class="slider-item">
+              <label>線段長度 <span id="val-len">4</span></label>
+              <input type="range" id="ch-len" min="0" max="20" step="1" value="4" />
+            </div>
+            <div class="slider-item">
+              <label>線段粗細 <span id="val-thick">2</span></label>
+              <input type="range" id="ch-thick" min="1" max="10" step="1" value="2" />
+            </div>
+            <div class="slider-item">
+              <label>中心間距 <span id="val-offset">2</span></label>
+              <input type="range" id="ch-offset" min="0" max="20" step="1" value="2" />
+            </div>
+            <div class="slider-item">
+              <label>中心點 <span id="val-dot">0</span></label>
+              <input type="range" id="ch-dot" min="0" max="8" step="1" value="0" />
+            </div>
+            <div class="slider-item checkbox-item">
+              <label><input type="checkbox" id="ch-outline" checked /> 黑色外框</label>
+            </div>
+            <div class="slider-item checkbox-item">
+              <label><input type="checkbox" id="ch-move-err" checked /> 移動時動態擴散</label>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MOTION SENSOR SETTINGS MODAL -->
+    <div id="modal-sensor" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-backdrop"></div>
+      <div class="modal-panel">
+        <div class="modal-header">
+          <h2>手機位移偵測設定 // MOTION SENSOR</h2>
+          <button class="modal-close" data-close="modal-sensor">✕</button>
+        </div>
+        <div class="modal-body">
+          <p class="modal-desc">
+            系統同時整合 <b>手機加速度計/陀螺儀 (IMU)</b> 與 <b>鏡頭光流位移偵測</b>。開槍時若位移量超過靜止門檻，將觸發移動彈道偏移。
+          </p>
+
+          <div class="sensor-status-box">
+            <div><span>IMU 感測器狀態：</span><b id="sensor-imu-status">等待授權 / 未偵測</b></div>
+            <div><span>視覺位移偵測：</span><b id="sensor-flow-status">啟用中</b></div>
+            <div><span>目前位移強度：</span><b id="sensor-live-val">0.00</b></div>
+          </div>
+
+          <div class="btn-row">
+            <button id="btn-req-imu" class="btn-primary-sm">請求手機感測器權限 (iOS / Android)</button>
+            <button id="btn-calibrate" class="btn-ghost-sm">靜止校準</button>
+          </div>
+
+          <div class="sliders-grid" style="margin-top: 14px;">
+            <div class="slider-item">
+              <label>位移靈敏度 <span id="val-sens">1.0</span>x</label>
+              <input type="range" id="sensor-sensitivity" min="0.3" max="2.5" step="0.1" value="1.0" />
+            </div>
+            <div class="slider-item">
+              <label>靜止判定門檻 <span id="val-thresh">0.18</span></label>
+              <input type="range" id="sensor-threshold" min="0.05" max="0.50" step="0.01" value="0.18" />
+            </div>
+            <div class="slider-item checkbox-item">
+              <label><input type="checkbox" id="sensor-use-flow" checked /> 啟用鏡頭畫面位移輔助 (無 IMU 也能偵測)</label>
+            </div>
+            <div class="slider-item checkbox-item">
+              <label><input type="checkbox" id="sim-bot-on-cam" /> 相機模式疊加 AR 虛擬標靶 (單人也能測試)</label>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
