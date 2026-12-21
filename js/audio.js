@@ -176,4 +176,73 @@ export class SoundEngine {
       osc.stop(now + offset + 0.07);
     });
   }
+
+  playDamaged(zone = 'body') {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+
+    // Low impact punch when you get shot
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(zone === 'head' ? 210 : 125, now);
+    osc.frequency.exponentialRampToValueAtTime(36, now + 0.18);
+    g.gain.setValueAtTime(zone === 'head' ? 0.36 : 0.25, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.2);
+
+    // Extra ringing crack on headshot taken
+    if (zone === 'head') {
+      const ring = this.ctx.createOscillator();
+      const rg = this.ctx.createGain();
+      ring.type = 'sine';
+      ring.frequency.setValueAtTime(1850, now);
+      rg.gain.setValueAtTime(0.14, now);
+      rg.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      ring.connect(rg);
+      rg.connect(this.ctx.destination);
+      ring.start(now);
+      ring.stop(now + 0.3);
+    }
+  }
+
+  playCountdownTick(isGo = false) {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = isGo ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(isGo ? 880 : 520, now);
+    if (isGo) {
+      osc.frequency.setValueAtTime(1174.66, now + 0.08);
+    }
+    g.gain.setValueAtTime(isGo ? 0.24 : 0.14, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + (isGo ? 0.32 : 0.12));
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + (isGo ? 0.34 : 0.13));
+  }
+
+  playRoundResult(won = true) {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const notes = won ? [440, 554.37, 659.25, 880] : [330, 293.66, 246.94, 196];
+    notes.forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + i * 0.085;
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.18, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.4);
+    });
+  }
 }

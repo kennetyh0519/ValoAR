@@ -9,6 +9,13 @@ import { MotionDetector } from './motion.js';
 import { PoseHitboxEngine } from './pose.js';
 import { WEAPONS, WeaponController } from './weapons.js';
 import { SoundEngine } from './audio.js';
+import {
+  getFirebaseConfig,
+  saveFirebaseConfig,
+  clearFirebaseConfig,
+  parseFirebaseConfigInput,
+} from './firebase-config.js';
+import { MultiplayerManager, SHIRT_COLORS } from './multiplayer.js';
 
 // ---- DOM References ----
 const videoEl = document.getElementById('camera-video');
@@ -69,8 +76,87 @@ const btnReload = document.getElementById('btn-reload');
 const weaponPills = document.querySelectorAll('.weapon-pill');
 
 const startOverlay = document.getElementById('start-overlay');
+const btnStartPvp = document.getElementById('btn-start-pvp');
 const btnStartCamera = document.getElementById('btn-start-camera');
 const btnStartSim = document.getElementById('btn-start-sim');
+
+// PvP HUD & Overlays
+const btnPvp = document.getElementById('btn-pvp');
+const pvpBtnLabel = document.getElementById('pvp-btn-label');
+const targetHud = document.getElementById('target-hud');
+const pvpScoreboard = document.getElementById('pvp-scoreboard');
+const sbLeftLabel = document.getElementById('sb-left-label');
+const sbLeftScore = document.getElementById('sb-left-score');
+const sbRightLabel = document.getElementById('sb-right-label');
+const sbRightScore = document.getElementById('sb-right-score');
+const sbRoundText = document.getElementById('sb-round-text');
+const sbTargetText = document.getElementById('sb-target-text');
+const combatStats = document.getElementById('combat-stats');
+
+const selfVitals = document.getElementById('self-vitals');
+const selfHpNum = document.getElementById('self-hp-num');
+const selfHpFill = document.getElementById('self-hp-fill');
+const selfShieldNum = document.getElementById('self-shield-num');
+
+const killFeedEl = document.getElementById('kill-feed');
+const pvpTargetsBar = document.getElementById('pvp-targets-bar');
+const pvpTargetsList = document.getElementById('pvp-targets-list');
+const btnAutoLock = document.getElementById('btn-auto-lock');
+
+const damageFlash = document.getElementById('damage-flash');
+const damageAlert = document.getElementById('damage-alert');
+const damageAlertZone = document.getElementById('damage-alert-zone');
+const damageAlertDetail = document.getElementById('damage-alert-detail');
+
+const deadOverlay = document.getElementById('dead-overlay');
+const deadReason = document.getElementById('dead-reason');
+
+const roundOverlay = document.getElementById('round-overlay');
+const roundTag = document.getElementById('round-tag');
+const roundTitle = document.getElementById('round-title');
+const roundCountdown = document.getElementById('round-countdown');
+const roundSub = document.getElementById('round-sub');
+const matchScoreboard = document.getElementById('match-scoreboard');
+const matchEndActions = document.getElementById('match-end-actions');
+const btnRematch = document.getElementById('btn-rematch');
+const btnBackLobby = document.getElementById('btn-back-lobby');
+
+// PvP Modal Elements
+const modalPvp = document.getElementById('modal-pvp');
+const pvpViewSetup = document.getElementById('pvp-view-setup');
+const pvpViewRoom = document.getElementById('pvp-view-room');
+const pvpNameInput = document.getElementById('pvp-name');
+const pvpBackendSelect = document.getElementById('pvp-backend');
+const pvpShirtColorsHost = document.getElementById('pvp-shirt-colors');
+const pvpFbBox = document.getElementById('pvp-fb-box');
+const fbStatusText = document.getElementById('fb-status-text');
+const btnToggleFb = document.getElementById('btn-toggle-fb');
+const fbConfigBody = document.getElementById('fb-config-body');
+const fbConfigInput = document.getElementById('fb-config-input');
+const btnSaveFb = document.getElementById('btn-save-fb');
+const btnClearFb = document.getElementById('btn-clear-fb');
+const pvpModeSelect = document.getElementById('pvp-mode');
+const pvpTargetWinsSelect = document.getElementById('pvp-target-wins');
+const btnCreateRoom = document.getElementById('btn-create-room');
+const pvpJoinCodeInput = document.getElementById('pvp-join-code');
+const btnJoinRoom = document.getElementById('btn-join-room');
+const pvpErrorMsg = document.getElementById('pvp-error-msg');
+
+const roomCodeDisplay = document.getElementById('room-code-display');
+const btnCopyInvite = document.getElementById('btn-copy-invite');
+const btnLeaveRoom = document.getElementById('btn-leave-room');
+const roomModeBadge = document.getElementById('room-mode-badge');
+const roomWinsBadge = document.getElementById('room-wins-badge');
+const roomCountBadge = document.getElementById('room-count-badge');
+const roomBackendBadge = document.getElementById('room-backend-badge');
+const roomTeamSwitch = document.getElementById('room-team-switch');
+const btnTeamAtk = document.getElementById('btn-team-atk');
+const btnTeamDef = document.getElementById('btn-team-def');
+const roomRoster = document.getElementById('room-roster');
+const btnStartMatch = document.getElementById('btn-start-match');
+const roomWaitHint = document.getElementById('room-wait-hint');
+const btnCloseLobbyPlay = document.getElementById('btn-close-lobby-play');
+const pvpRoomMsg = document.getElementById('pvp-room-msg');
 
 // Crosshair Modal elements
 const modalCrosshair = document.getElementById('modal-crosshair');
@@ -114,6 +200,7 @@ const sound = new SoundEngine();
 const motion = new MotionDetector();
 const poseEngine = new PoseHitboxEngine();
 const weapons = new WeaponController();
+const mp = new MultiplayerManager();
 
 // ---- Game State ----
 const state = {
@@ -141,6 +228,15 @@ const state = {
   toastTimer: 0,
   activeTargets: [],
   hoveredZone: null,
+  // PvP state
+  selectedShirtColor: localStorage.getItem('valo_ar_shirt') || 'red',
+  autoColorLock: true,
+  manualTargetId: null,
+  currentMatchedOpp: null,
+  lastPvpPhase: null,
+  lastCountdownSec: null,
+  damageFlashTimer: 0,
+  damageAlertTimer: 0,
 };
 
 // ---- Helpers ----
@@ -352,6 +448,24 @@ function buildPresetButtons() {
 // ---- Shooting & Damage Logic ----
 function performShot() {
   sound.unlock();
+
+  // In PvP mode, enforce Valorant round phases and dead-player weapon lock
+  const inPvp = mp.connected && mp.room && mp.room.meta;
+  if (inPvp) {
+    const phase = mp.room.meta.phase;
+    if (phase === 'COUNTDOWN') {
+      showToast('準備階段！倒數結束才能開火（現在可自由換槍）', 1200);
+      return;
+    }
+    if (phase === 'ROUND_END' || phase === 'MATCH_END') {
+      return;
+    }
+    if (phase === 'LIVE' && mp.me && !mp.me.alive) {
+      showToast('本回合已陣亡，等待下一回合滿血復活', 1400);
+      return;
+    }
+  }
+
   const w = window.innerWidth;
   const h = window.innerHeight;
   const cx = w / 2;
@@ -395,15 +509,6 @@ function performShot() {
     const dmg = shot.weapon.damage[hit.zone];
     state.stats[hit.zone] += 1;
 
-    // Apply damage to shield first (66% shield absorption like Valorant, simplified cleanly)
-    let remaining = dmg;
-    if (state.targetShield > 0) {
-      const shieldAbsorb = Math.min(state.targetShield, Math.ceil(remaining * 0.66));
-      state.targetShield -= shieldAbsorb;
-      remaining -= shieldAbsorb;
-    }
-    state.targetHp = Math.max(0, state.targetHp - remaining);
-
     sound.playHit(hit.zone);
     if (hit.target.isSimulated) {
       poseEngine.triggerBotHit(hit.zone);
@@ -428,36 +533,70 @@ function performShot() {
       maxLife: 0.26,
     });
 
-    state.effects.floatTexts.push({
-      x: shot.impactX,
-      y: shot.impactY - 12,
-      text: `${dmg} ${zoneLabels[hit.zone]}${shot.hadMoveError ? ' (偏移命中!)' : ''}`,
-      color,
-      big: hit.zone === 'head',
-      life: 0.85,
-      maxLife: 0.85,
-    });
-
-    // Check Kill (0 HP)
-    if (state.targetHp <= 0) {
-      state.kills += 1;
-      state.streak += 1;
-      sound.playKill(state.streak);
-
-      kbIcon.textContent = hit.zone === 'head' ? '🎯' : '☠';
-      kbText.textContent = hit.zone === 'head' ? `HEADSHOT // ${state.streak}K` : `ELIMINATED // ${state.streak}K`;
-      killBanner.classList.remove('hidden');
-      state.killBannerTimer = 1.45;
-
-      if (hit.target.isSimulated) {
-        poseEngine.triggerBotDeath();
+    if (inPvp && mp.room.meta.phase === 'LIVE') {
+      // PvP LIVE: Resolve which alive opponent was hit (Manual Lock -> Auto Shirt Color -> First Alive)
+      const targetOpp = resolveTargetOpponent(hit.target, w, h);
+      if (targetOpp) {
+        state.effects.floatTexts.push({
+          x: shot.impactX,
+          y: shot.impactY - 12,
+          text: `${dmg} ${zoneLabels[hit.zone]} [${targetOpp.name}]${shot.hadMoveError ? ' (偏移!)' : ''}`,
+          color,
+          big: hit.zone === 'head',
+          life: 0.9,
+          maxLife: 0.9,
+        });
+        mp.sendHit(targetOpp.id, hit.zone, dmg, shot.weapon.id);
+      } else {
+        state.effects.floatTexts.push({
+          x: shot.impactX,
+          y: shot.impactY - 12,
+          text: '無存活敵方目標',
+          color: '#8b9bb4',
+          big: false,
+          life: 0.7,
+          maxLife: 0.7,
+        });
       }
-      // Reset target HP + Shield for next duel
-      state.targetHp = 100;
-      state.targetShield = 50;
-    }
+    } else {
+      // Solo / Lobby Warmup local HP tracking
+      let remaining = dmg;
+      if (state.targetShield > 0) {
+        const shieldAbsorb = Math.min(state.targetShield, Math.ceil(remaining * 0.66));
+        state.targetShield -= shieldAbsorb;
+        remaining -= shieldAbsorb;
+      }
+      state.targetHp = Math.max(0, state.targetHp - remaining);
 
-    syncTargetHpUI();
+      state.effects.floatTexts.push({
+        x: shot.impactX,
+        y: shot.impactY - 12,
+        text: `${dmg} ${zoneLabels[hit.zone]}${shot.hadMoveError ? ' (偏移命中!)' : ''}`,
+        color,
+        big: hit.zone === 'head',
+        life: 0.85,
+        maxLife: 0.85,
+      });
+
+      // Check Kill (0 HP)
+      if (state.targetHp <= 0) {
+        state.kills += 1;
+        state.streak += 1;
+        sound.playKill(state.streak);
+
+        kbIcon.textContent = hit.zone === 'head' ? '🎯' : '☠';
+        kbText.textContent = hit.zone === 'head' ? `HEADSHOT // ${state.streak}K` : `ELIMINATED // ${state.streak}K`;
+        killBanner.classList.remove('hidden');
+        state.killBannerTimer = 1.45;
+
+        if (hit.target.isSimulated) {
+          poseEngine.triggerBotDeath();
+        }
+        state.targetHp = 100;
+        state.targetShield = 50;
+      }
+      syncTargetHpUI();
+    }
   } else {
     // Missed!
     state.stats.miss += 1;
@@ -524,7 +663,11 @@ canvas.addEventListener('pointerdown', (e) => {
 window.addEventListener('pointermove', (e) => {
   if (state.mode !== 'sim') return;
   if (!startOverlay.classList.contains('hidden')) return;
-  if (!modalCrosshair.classList.contains('hidden') || !modalSensor.classList.contains('hidden')) return;
+  if (
+    !modalCrosshair.classList.contains('hidden') ||
+    !modalSensor.classList.contains('hidden') ||
+    !modalPvp.classList.contains('hidden')
+  ) return;
 
   if (e.pointerType === 'mouse' && !isDraggingAim) {
     // Smooth FPS-like aim pan with mouse position relative to screen center
@@ -643,6 +786,14 @@ weaponPills.forEach((pill) => {
 });
 
 // Start Overlay Buttons
+btnStartPvp.addEventListener('click', async () => {
+  sound.unlock();
+  motion.requestPermission();
+  startOverlay.classList.add('hidden');
+  await setMode('sim');
+  openPvpModal();
+});
+
 btnStartCamera.addEventListener('click', async () => {
   sound.unlock();
   await motion.requestPermission();
@@ -851,6 +1002,25 @@ function tick(now) {
     state.killBannerTimer -= dt;
     if (state.killBannerTimer <= 0) killBanner.classList.add('hidden');
   }
+  if (state.damageFlashTimer > 0) {
+    state.damageFlashTimer -= dt;
+    if (state.damageFlashTimer <= 0) damageFlash.classList.remove('active');
+  }
+  if (state.damageAlertTimer > 0) {
+    state.damageAlertTimer -= dt;
+    if (state.damageAlertTimer <= 0) damageAlert.classList.add('hidden');
+  }
+
+  // Update PvP Countdown live number & audio ticks
+  if (mp.connected && mp.room && mp.room.meta && mp.room.meta.phase === 'COUNTDOWN') {
+    const remainMs = Math.max(0, (mp.room.meta.countdownEndsAt || 0) - Date.now());
+    const sec = Math.ceil(remainMs / 1000);
+    roundCountdown.textContent = sec > 0 ? String(sec) : 'GO!';
+    if (sec !== state.lastCountdownSec && sec > 0) {
+      state.lastCountdownSec = sec;
+      sound.playCountdownTick(false);
+    }
+  }
 
   // 2. Clear & Render World / Targets
   ctx.clearRect(0, 0, w, h);
@@ -891,6 +1061,36 @@ function tick(now) {
   // Render Hitbox Overlay if enabled
   if (state.showHitboxes && targets.length > 0) {
     poseEngine.renderHitboxes(ctx, targets, state.hoveredZone);
+  }
+
+  // In PvP LIVE mode, show locked opponent nameplate above detected target head
+  if (mp.connected && mp.room?.meta?.phase === 'LIVE' && targets.length > 0) {
+    const primaryTarget = (hover && hover.target) || targets[0];
+    const matched = resolveTargetOpponent(primaryTarget, w, h);
+    state.currentMatchedOpp = matched;
+    if (matched && primaryTarget.head) {
+      const swatch = SHIRT_COLORS.find((c) => c.id === matched.shirtColor);
+      const tx = primaryTarget.head.cx;
+      const ty = primaryTarget.head.cy - primaryTarget.head.ry - 28;
+      const label = `鎖定: ${matched.name} (${matched.hp + matched.shield} HP)`;
+      ctx.save();
+      ctx.font = '900 11px "Segoe UI", sans-serif';
+      const tw = ctx.measureText(label).width;
+      ctx.fillStyle = 'rgba(15, 25, 35, 0.88)';
+      ctx.fillRect(tx - tw / 2 - 14, ty - 10, tw + 24, 19);
+      ctx.strokeStyle = '#ff4655';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(tx - tw / 2 - 14, ty - 10, tw + 24, 19);
+      ctx.fillStyle = swatch ? swatch.hex : '#ff4655';
+      ctx.beginPath();
+      ctx.arc(tx - tw / 2 - 5, ty, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, tx + 4, ty);
+      ctx.restore();
+    }
   }
 
   // Render subtle spread radius preview on canvas when moving so player feels inaccuracy immediately
@@ -1017,8 +1217,540 @@ function renderEffects(dt) {
   }
 }
 
+// =========================================================
+// MULTIPLAYER PVP UI, LOBBY, ROUND FLOW & HIT FEEDBACK
+// =========================================================
+
+function resolveTargetOpponent(hitTarget, w, h) {
+  const aliveOpps = mp.aliveOpponents;
+  if (aliveOpps.length === 0) return null;
+
+  // 1. Manual lock overrides if alive
+  if (!state.autoColorLock && state.manualTargetId) {
+    const found = aliveOpps.find((o) => o.id === state.manualTargetId);
+    if (found) return found;
+  }
+
+  // 2. Auto shirt color recognition (falls back to single opponent in 1v1)
+  return poseEngine.matchTargetToOpponent(
+    hitTarget,
+    videoEl,
+    w,
+    h,
+    state.facingMode === 'user',
+    aliveOpps,
+    SHIRT_COLORS
+  );
+}
+
+function buildShirtColorPicker() {
+  pvpShirtColorsHost.innerHTML = '';
+  SHIRT_COLORS.forEach((c) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `shirt-chip ${state.selectedShirtColor === c.id ? 'active' : ''}`;
+    btn.innerHTML = `<span class="pt-swatch" style="background:${c.hex}"></span><span>${c.label}</span>`;
+    btn.addEventListener('click', () => {
+      state.selectedShirtColor = c.id;
+      localStorage.setItem('valo_ar_shirt', c.id);
+      buildShirtColorPicker();
+      if (mp.connected) mp.updateMyProfile({ shirtColor: c.id });
+    });
+    pvpShirtColorsHost.appendChild(btn);
+  });
+}
+
+function syncFirebaseStatusUI() {
+  const cfg = getFirebaseConfig();
+  if (cfg && cfg.databaseURL) {
+    fbStatusText.textContent = '已設定 (' + cfg.databaseURL.replace(/^https?:\/\//, '').slice(0, 26) + '...)';
+    fbStatusText.classList.add('ok');
+  } else {
+    fbStatusText.textContent = '尚未設定（點右側展開填入）';
+    fbStatusText.classList.remove('ok');
+  }
+  pvpFbBox.classList.toggle('hidden', pvpBackendSelect.value !== 'firebase');
+}
+
+function openPvpModal() {
+  pvpErrorMsg.textContent = '';
+  pvpRoomMsg.textContent = '';
+  syncFirebaseStatusUI();
+  renderPvpModalView();
+  openModal(modalPvp);
+}
+
+function renderPvpModalView() {
+  const inRoom = mp.connected && mp.room && mp.room.meta;
+  pvpViewSetup.classList.toggle('hidden', inRoom);
+  pvpViewRoom.classList.toggle('hidden', !inRoom);
+
+  if (!inRoom) return;
+
+  const meta = mp.room.meta;
+  const players = mp.playersList;
+  const me = mp.me;
+
+  roomCodeDisplay.textContent = meta.code || mp.roomCode || '----';
+  roomModeBadge.textContent = meta.mode === 'team' ? '團隊對戰 (ATK vs DEF)' : '多人混戰 (FFA)';
+  roomWinsBadge.textContent = `搶 ${meta.targetWins} 勝`;
+  roomCountBadge.textContent = `${players.length} / 6 人`;
+  roomBackendBadge.textContent = mp.backend === 'firebase' ? 'Firebase 雲端' : '本機多分頁';
+
+  // Team switch visibility
+  roomTeamSwitch.classList.toggle('hidden', meta.mode !== 'team');
+  if (me) {
+    btnTeamAtk.classList.toggle('active', me.team === 'atk');
+    btnTeamDef.classList.toggle('active', me.team === 'def');
+  }
+
+  // Roster list
+  roomRoster.innerHTML = '';
+  players.forEach((p) => {
+    const swatch = SHIRT_COLORS.find((c) => c.id === p.shirtColor);
+    const isHostPlayer = p.id === meta.hostId;
+    const isMe = p.id === mp.myId;
+    const row = document.createElement('div');
+    row.className = `roster-row ${meta.mode === 'team' ? 'team-' + p.team : ''}`;
+
+    const tagClass = meta.mode === 'team' ? p.team : 'ffa';
+    const tagText = meta.mode === 'team' ? (p.team === 'atk' ? 'ATK 攻' : 'DEF 守') : `勝 ${p.roundWins || 0}`;
+
+    row.innerHTML = `
+      <span class="roster-team-tag ${tagClass}">${tagText}</span>
+      <span class="pt-swatch" style="background:${swatch ? swatch.hex : '#fff'}"></span>
+      <b>${escapeHtml(p.name)}${isMe ? ' (你)' : ''}${isHostPlayer ? ' 👑' : ''}</b>
+      <span class="roster-kd">K ${p.kills || 0} / D ${p.deaths || 0}</span>
+    `;
+    roomRoster.appendChild(row);
+  });
+
+  // Host Start Button vs Guest Wait
+  const showStart = mp.isHost;
+  btnStartMatch.classList.toggle('hidden', !showStart);
+  roomWaitHint.classList.toggle('hidden', showStart);
+  btnStartMatch.textContent =
+    meta.phase === 'LOBBY' || meta.phase === 'MATCH_END'
+      ? `開始特戰回合制對戰（目前 ${players.length} 人）`
+      : '重新開始整場對戰';
+}
+
+function renderPvpHud(room) {
+  const inRoom = !!(mp.connected && room && room.meta);
+
+  btnPvp.classList.toggle('connected', inRoom);
+  pvpBtnLabel.textContent = inRoom ? `房間 ${room.meta.code}` : '多人對戰';
+
+  targetHud.classList.toggle('hidden', inRoom);
+  pvpScoreboard.classList.toggle('hidden', !inRoom);
+  selfVitals.classList.toggle('hidden', !inRoom);
+  pvpTargetsBar.classList.toggle('hidden', !inRoom);
+  combatStats.classList.toggle('hidden', inRoom);
+
+  if (!inRoom) {
+    roundOverlay.classList.add('hidden');
+    deadOverlay.classList.add('hidden');
+    state.lastPvpPhase = null;
+    return;
+  }
+
+  const meta = room.meta;
+  const me = mp.me;
+  const players = mp.playersList;
+
+  // Scoreboard Top Bar
+  sbRoundText.textContent = `ROUND ${meta.round || 1}`;
+  sbTargetText.textContent = `搶 ${meta.targetWins || 5} 勝`;
+  if (meta.mode === 'team') {
+    sbLeftLabel.textContent = 'ATK 攻';
+    sbLeftScore.textContent = String(meta.scores?.atk || 0);
+    sbRightLabel.textContent = 'DEF 守';
+    sbRightScore.textContent = String(meta.scores?.def || 0);
+  } else {
+    const sorted = [...players].sort((a, b) => (b.roundWins || 0) - (a.roundWins || 0));
+    const leader = sorted[0];
+    sbLeftLabel.textContent = '你';
+    sbLeftScore.textContent = String(me?.roundWins || 0);
+    sbRightLabel.textContent = leader ? `領先 ${leader.name.slice(0, 4)}` : 'FFA';
+    sbRightScore.textContent = String(leader?.roundWins || 0);
+  }
+
+  // Self HP & Shield
+  if (me) {
+    const hp = Math.max(0, me.hp ?? 100);
+    const sh = Math.max(0, me.shield ?? 0);
+    selfHpNum.textContent = String(hp);
+    selfShieldNum.textContent = String(sh);
+    selfHpFill.style.width = `${Math.min(100, hp)}%`;
+    selfVitals.classList.toggle('low-hp', hp <= 35);
+
+    const isDeadInLive = meta.phase === 'LIVE' && !me.alive;
+    deadOverlay.classList.toggle('hidden', !isDeadInLive);
+  }
+
+  // Opponent Lock Strip
+  const opps = mp.opponents;
+  pvpTargetsList.innerHTML = '';
+  if (opps.length === 0) {
+    pvpTargetsList.innerHTML = '<div class="pvp-small-note" style="margin:0">尚無敵方玩家</div>';
+  } else {
+    opps.forEach((opp) => {
+      const swatch = SHIRT_COLORS.find((c) => c.id === opp.shirtColor);
+      const isLocked =
+        (!state.autoColorLock && state.manualTargetId === opp.id) ||
+        (state.autoColorLock && state.currentMatchedOpp?.id === opp.id);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `pt-item ${isLocked && opp.alive ? 'locked' : ''} ${!opp.alive ? 'dead' : ''}`;
+      btn.innerHTML = `
+        <span class="pt-swatch" style="background:${swatch ? swatch.hex : '#fff'}"></span>
+        <span>${escapeHtml(opp.name)}</span>
+        <span class="pt-hp">${opp.alive ? opp.hp + opp.shield : '陣亡'}</span>
+      `;
+      if (opp.alive) {
+        btn.addEventListener('click', () => {
+          state.autoColorLock = false;
+          state.manualTargetId = opp.id;
+          btnAutoLock.classList.remove('active');
+          btnAutoLock.textContent = '手動鎖定';
+          renderPvpHud(mp.room);
+        });
+      }
+      pvpTargetsList.appendChild(btn);
+    });
+  }
+
+  // Phase Transitions & Round Overlay
+  const prevPhase = state.lastPvpPhase;
+  const phase = meta.phase;
+  state.lastPvpPhase = phase;
+
+  if (phase === 'COUNTDOWN') {
+    if (prevPhase !== 'COUNTDOWN') {
+      closeModal(modalPvp);
+      killBanner.classList.add('hidden');
+      state.killBannerTimer = 0;
+      weapons.ammo = weapons.weapon.magSize;
+      weapons.reloading = false;
+      state.lastCountdownSec = null;
+      syncWeaponUI();
+    }
+    roundOverlay.classList.remove('hidden', 'interactive');
+    roundTag.textContent = 'BUY PHASE // 準備階段';
+    roundTitle.textContent = meta.roundBanner || `ROUND ${meta.round}`;
+    roundCountdown.classList.remove('hidden');
+    roundSub.textContent = meta.roundSub || '全體滿血復活，倒數結束立即開火！';
+    matchScoreboard.classList.add('hidden');
+    matchEndActions.classList.add('hidden');
+  } else if (phase === 'LIVE') {
+    if (prevPhase === 'COUNTDOWN') {
+      sound.playCountdownTick(true);
+      showToast(`ROUND ${meta.round} 開戰！靜止開槍無偏移！`, 2200);
+    }
+    roundOverlay.classList.add('hidden');
+  } else if (phase === 'ROUND_END') {
+    if (prevPhase !== 'ROUND_END') {
+      const won =
+        meta.mode === 'team'
+          ? (meta.roundBanner || '').includes(me?.team === 'atk' ? 'ATK' : 'DEF')
+          : (meta.roundBanner || '').includes(me?.name || '__');
+      sound.playRoundResult(won);
+    }
+    roundOverlay.classList.remove('hidden', 'interactive');
+    roundTag.textContent = 'ROUND OVER // 回合結算';
+    roundTitle.textContent = meta.roundBanner || '回合結束';
+    roundCountdown.classList.add('hidden');
+    roundSub.textContent = meta.roundSub || '即將開始下一回合...';
+    matchScoreboard.classList.add('hidden');
+    matchEndActions.classList.add('hidden');
+  } else if (phase === 'MATCH_END') {
+    if (prevPhase !== 'MATCH_END') {
+      sound.playRoundResult(true);
+    }
+    roundOverlay.classList.remove('hidden');
+    roundOverlay.classList.add('interactive');
+    roundTag.textContent = 'MATCH COMPLETE // 對戰總結算';
+    roundTitle.textContent = meta.roundBanner || '對戰結束!';
+    roundCountdown.classList.add('hidden');
+    roundSub.textContent = meta.roundSub || '';
+
+    // Build final leaderboard
+    const ranked = [...players].sort((a, b) => (b.kills || 0) - (a.kills || 0));
+    matchScoreboard.innerHTML = `
+      <div class="ms-row ms-head">
+        <span>#</span><span>玩家</span><span>K / D</span><span>爆頭</span>
+      </div>
+      ${ranked
+        .map(
+          (p, idx) => `
+        <div class="ms-row">
+          <b>${idx + 1}</b>
+          <span>${escapeHtml(p.name)}${p.id === mp.myId ? ' (你)' : ''}</span>
+          <b>${p.kills || 0} / ${p.deaths || 0}</b>
+          <span style="color:#ff4655">${p.headshots || 0}</span>
+        </div>`
+        )
+        .join('')}
+    `;
+    matchScoreboard.classList.remove('hidden');
+    matchEndActions.classList.remove('hidden');
+    btnRematch.classList.toggle('hidden', !mp.isHost);
+  } else {
+    // LOBBY
+    roundOverlay.classList.add('hidden');
+  }
+}
+
+function pushKillFeed(killer, victim, weaponId, isHeadshot) {
+  const wName = (WEAPONS[weaponId]?.id || weaponId || 'VANDAL').toUpperCase();
+  const item = document.createElement('div');
+  item.className = 'kf-item';
+  item.innerHTML = `
+    <span class="kf-killer">${escapeHtml(killer)}</span>
+    <span class="kf-weapon">[${wName}${isHeadshot ? ' 🎯' : ''}]</span>
+    <span class="kf-victim">${escapeHtml(victim)}</span>
+  `;
+  killFeedEl.prepend(item);
+  while (killFeedEl.children.length > 4) {
+    killFeedEl.lastChild.remove();
+  }
+  setTimeout(() => item.remove(), 4800);
+}
+
+function triggerDamageFeedback(evt) {
+  const zoneNames = { head: '頭部 (爆頭)', body: '身體', legs: '腳部' };
+  const zText = zoneNames[evt.zone] || '身體';
+  const wName = (evt.weaponId || 'VANDAL').toUpperCase();
+
+  // 1. Mobile Haptic Vibration
+  if (navigator.vibrate) {
+    if (evt.zone === 'head') navigator.vibrate([120, 45, 200]);
+    else if (evt.zone === 'body') navigator.vibrate([95]);
+    else navigator.vibrate([55]);
+  }
+
+  // 2. Red Screen Flash
+  damageFlash.classList.add('active');
+  state.damageFlashTimer = evt.zone === 'head' ? 0.45 : 0.28;
+
+  // 3. Hit Part Callout Alert
+  damageAlertZone.textContent = evt.zone === 'head' ? '⚠ 遭到爆頭命中!' : `⚠ 遭到${zText}命中!`;
+  damageAlertDetail.textContent = `${evt.fromName} 使用 ${wName} 擊中你的${zText} (-${evt.damage})`;
+  damageAlert.classList.remove('hidden');
+  state.damageAlertTimer = 1.6;
+
+  // 4. Pain / Impact Sound
+  sound.playDamaged(evt.zone);
+
+  if (evt.fatal) {
+    deadReason.textContent = `你已被 ${evt.fromName} 擊殺（${zText} / ${wName}）`;
+  }
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+// Wire Multiplayer Callbacks
+mp.onStateChange = (room) => {
+  renderPvpModalView();
+  renderPvpHud(room);
+};
+
+mp.onEvent = (evt) => {
+  if (!evt || evt.type !== 'hit') return;
+
+  // If I got hit -> trigger full hit feedback!
+  if (evt.toId === mp.myId) {
+    triggerDamageFeedback(evt);
+  }
+
+  // Kill feed & Kill banner
+  if (evt.fatal) {
+    pushKillFeed(evt.fromName, evt.toName, evt.weaponId, evt.zone === 'head');
+    if (evt.fromId === mp.myId) {
+      state.streak += 1;
+      sound.playKill(state.streak);
+      kbIcon.textContent = evt.zone === 'head' ? '🎯' : '☠';
+      kbText.textContent =
+        evt.zone === 'head' ? `HEADSHOT // ${evt.toName}` : `ELIMINATED // ${evt.toName}`;
+      killBanner.classList.remove('hidden');
+      state.killBannerTimer = 1.6;
+    }
+  }
+};
+
+mp.onError = (msg) => {
+  showToast(`連線異常：${msg}`, 3600);
+};
+
+// Wire PvP Lobby UI Events
+btnPvp.addEventListener('click', openPvpModal);
+
+btnAutoLock.addEventListener('click', () => {
+  state.autoColorLock = true;
+  state.manualTargetId = null;
+  btnAutoLock.classList.add('active');
+  btnAutoLock.textContent = '自動辨色';
+  renderPvpHud(mp.room);
+});
+
+pvpBackendSelect.addEventListener('change', syncFirebaseStatusUI);
+
+btnToggleFb.addEventListener('click', () => {
+  const isHidden = fbConfigBody.classList.toggle('hidden');
+  btnToggleFb.textContent = isHidden ? '展開設定' : '收合設定';
+});
+
+btnSaveFb.addEventListener('click', () => {
+  try {
+    const parsed = parseFirebaseConfigInput(fbConfigInput.value);
+    saveFirebaseConfig(parsed);
+    syncFirebaseStatusUI();
+    fbConfigBody.classList.add('hidden');
+    btnToggleFb.textContent = '展開設定';
+    pvpErrorMsg.style.color = '#00f5d4';
+    pvpErrorMsg.textContent = '✓ Firebase 設定已儲存！現在可以建立或加入雲端房間。';
+  } catch (err) {
+    pvpErrorMsg.style.color = '#ff4655';
+    pvpErrorMsg.textContent = `✕ ${err.message}`;
+  }
+});
+
+btnClearFb.addEventListener('click', () => {
+  clearFirebaseConfig();
+  fbConfigInput.value = '';
+  syncFirebaseStatusUI();
+  pvpErrorMsg.textContent = '已清除 Firebase 設定';
+});
+
+btnCreateRoom.addEventListener('click', async () => {
+  sound.unlock();
+  pvpErrorMsg.textContent = '';
+  const name = (pvpNameInput.value || '').trim() || `特務${Math.floor(10 + Math.random() * 89)}`;
+  localStorage.setItem('valo_ar_name', name);
+  try {
+    btnCreateRoom.disabled = true;
+    btnCreateRoom.textContent = '建立中...';
+    await mp.createRoom({
+      backend: pvpBackendSelect.value,
+      name,
+      shirtColor: state.selectedShirtColor,
+      mode: pvpModeSelect.value,
+      targetWins: Number(pvpTargetWinsSelect.value),
+    });
+    renderPvpModalView();
+  } catch (err) {
+    pvpErrorMsg.style.color = '#ff4655';
+    pvpErrorMsg.textContent = `✕ ${err.message}`;
+  } finally {
+    btnCreateRoom.disabled = false;
+    btnCreateRoom.textContent = '建立對戰房間';
+  }
+});
+
+btnJoinRoom.addEventListener('click', async () => {
+  sound.unlock();
+  pvpErrorMsg.textContent = '';
+  const name = (pvpNameInput.value || '').trim() || `特務${Math.floor(10 + Math.random() * 89)}`;
+  localStorage.setItem('valo_ar_name', name);
+  try {
+    btnJoinRoom.disabled = true;
+    btnJoinRoom.textContent = '加入中...';
+    await mp.joinRoom({
+      backend: pvpBackendSelect.value,
+      code: pvpJoinCodeInput.value,
+      name,
+      shirtColor: state.selectedShirtColor,
+    });
+    renderPvpModalView();
+  } catch (err) {
+    pvpErrorMsg.style.color = '#ff4655';
+    pvpErrorMsg.textContent = `✕ ${err.message}`;
+  } finally {
+    btnJoinRoom.disabled = false;
+    btnJoinRoom.textContent = '加入房間';
+  }
+});
+
+btnTeamAtk.addEventListener('click', () => mp.updateMyProfile({ team: 'atk' }));
+btnTeamDef.addEventListener('click', () => mp.updateMyProfile({ team: 'def' }));
+
+btnCopyInvite.addEventListener('click', async () => {
+  const url = new URL(window.location.href);
+  url.searchParams.set('room', mp.roomCode || '');
+  url.searchParams.set('net', mp.backend);
+  if (mp.backend === 'firebase') {
+    const cfg = getFirebaseConfig();
+    if (cfg && cfg.databaseURL) {
+      url.searchParams.set('fb', btoa(JSON.stringify(cfg)));
+    }
+  }
+  const shareUrl = url.toString();
+  try {
+    await navigator.clipboard.writeText(shareUrl);
+    pvpRoomMsg.style.color = '#00f5d4';
+    pvpRoomMsg.textContent = `✓ 已複製邀請連結！直接傳給朋友點開即可加入房號 ${mp.roomCode}`;
+  } catch {
+    pvpRoomMsg.textContent = shareUrl;
+  }
+});
+
+btnLeaveRoom.addEventListener('click', async () => {
+  await mp.leaveRoom();
+  renderPvpModalView();
+});
+
+btnStartMatch.addEventListener('click', async () => {
+  pvpRoomMsg.textContent = '';
+  try {
+    await mp.startMatch();
+  } catch (err) {
+    pvpRoomMsg.style.color = '#ff4655';
+    pvpRoomMsg.textContent = `✕ ${err.message}`;
+  }
+});
+
+btnCloseLobbyPlay.addEventListener('click', () => closeModal(modalPvp));
+
+btnRematch.addEventListener('click', async () => {
+  try {
+    await mp.startMatch();
+  } catch (err) {
+    showToast(err.message, 2500);
+  }
+});
+
+btnBackLobby.addEventListener('click', () => {
+  roundOverlay.classList.add('hidden');
+  openPvpModal();
+});
+
+// Auto-read invite link parameters (?room=XXXX&net=firebase|local)
+function initInviteFromUrl() {
+  const savedName = localStorage.getItem('valo_ar_name');
+  if (savedName) pvpNameInput.value = savedName;
+
+  const params = new URLSearchParams(window.location.search);
+  const roomParam = params.get('room');
+  const netParam = params.get('net');
+  if (netParam === 'local' || netParam === 'firebase') {
+    pvpBackendSelect.value = netParam;
+  }
+  if (roomParam) {
+    pvpJoinCodeInput.value = roomParam.toUpperCase();
+    btnStartPvp.textContent = `加入對戰房間 [${roomParam.toUpperCase()}]`;
+  }
+}
+
 // ---- Boot ----
 buildPresetButtons();
+buildShirtColorPicker();
+initInviteFromUrl();
+syncFirebaseStatusUI();
 syncWeaponUI();
 syncTargetHpUI();
 syncStatsUI();

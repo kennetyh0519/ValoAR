@@ -20,6 +20,37 @@
     <!-- Screen Edge Vignette & Movement Blur/Warning Feedback -->
     <div id="move-vignette"></div>
 
+    <!-- PvP Damage Taken Red Screen Flash & Hit Callout -->
+    <div id="damage-flash"></div>
+    <div id="damage-alert" class="hidden">
+      <span id="damage-alert-zone">頭部命中!</span>
+      <strong id="damage-alert-detail">遭到 敵人 擊中頭部 -160</strong>
+    </div>
+
+    <!-- PvP Eliminated Banner -->
+    <div id="dead-overlay" class="hidden">
+      <div class="dead-card">
+        <div class="dead-tag">ELIMINATED // 本回合已陣亡</div>
+        <div id="dead-reason">你已被擊殺</div>
+        <div class="dead-sub">武器已鎖定 — 等待下一回合滿血復活</div>
+      </div>
+    </div>
+
+    <!-- PvP Round Countdown / Round Result / Match End Overlay -->
+    <div id="round-overlay" class="hidden">
+      <div class="round-card">
+        <div class="round-tag" id="round-tag">BUY PHASE // 準備階段</div>
+        <h2 id="round-title">ROUND 1</h2>
+        <div id="round-countdown" class="round-countdown">3</div>
+        <p id="round-sub">可自由換槍與走位，倒數結束開火！</p>
+        <div id="match-scoreboard" class="match-scoreboard hidden"></div>
+        <div id="match-end-actions" class="round-actions hidden">
+          <button id="btn-rematch" class="btn-primary-sm">再來一場 (REMATCH)</button>
+          <button id="btn-back-lobby" class="btn-ghost-sm">回到房間大廳</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Center Crosshair Overlay (Canvas for crisp pixel-aligned Valorant crosshair + Image option) -->
     <div id="crosshair-layer" aria-hidden="true">
       <canvas id="crosshair-canvas" width="220" height="220"></canvas>
@@ -57,7 +88,7 @@
         </button>
       </div>
 
-      <!-- Target Status & Score -->
+      <!-- Target Status & Score (Solo Mode) -->
       <div id="target-hud">
         <div class="target-header">
           <span id="target-name">TARGET // 標靶</span>
@@ -77,7 +108,26 @@
         </div>
       </div>
 
+      <!-- PvP Match Scoreboard Bar (Multiplayer Mode) -->
+      <div id="pvp-scoreboard" class="hidden">
+        <div class="sb-side sb-atk">
+          <span class="sb-label" id="sb-left-label">ATK 攻</span>
+          <b class="sb-score" id="sb-left-score">0</b>
+        </div>
+        <div class="sb-center">
+          <span id="sb-round-text">ROUND 1</span>
+          <small id="sb-target-text">搶 5 勝</small>
+        </div>
+        <div class="sb-side sb-def">
+          <b class="sb-score" id="sb-right-score">0</b>
+          <span class="sb-label" id="sb-right-label">DEF 守</span>
+        </div>
+      </div>
+
       <div class="hud-right-controls">
+        <button id="btn-pvp" class="hud-chip pvp-chip" title="開啟 2~6 人多人對戰大廳">
+          <span id="pvp-btn-label">多人對戰</span>
+        </button>
         <button id="btn-crosshair" class="hud-chip accent" title="匯入與自訂準星">
           準星樣式
         </button>
@@ -132,6 +182,16 @@
       </div>
     </aside>
 
+    <!-- PvP Kill Feed & Live Opponent Target Lock Strip -->
+    <div id="kill-feed"></div>
+    <aside id="pvp-targets-bar" class="hidden">
+      <div class="pt-header">
+        <span>敵方鎖定</span>
+        <button id="btn-auto-lock" class="mini-toggle active" title="依上衣顏色自動辨識目標">自動辨色</button>
+      </div>
+      <div id="pvp-targets-list"></div>
+    </aside>
+
     <!-- Valorant-Style Kill Banner -->
     <div id="kill-banner" class="hidden">
       <div class="kb-diamond">
@@ -158,15 +218,26 @@
         </button>
       </div>
 
-      <!-- Ammo Center Display -->
-      <div id="ammo-box">
-        <div class="ammo-numbers">
-          <span id="ammo-cur">25</span>
-          <span class="ammo-sep">/</span>
-          <span id="ammo-max">25</span>
+      <!-- Ammo & Self Vitals Center Display -->
+      <div class="center-stack">
+        <div id="self-vitals" class="hidden">
+          <div class="sv-row">
+            <span class="sv-hp-icon">♥</span>
+            <b id="self-hp-num">100</b>
+            <div class="sv-bar"><div id="self-hp-fill" style="width: 100%"></div></div>
+            <span class="sv-sh-icon">🛡</span>
+            <b id="self-shield-num">50</b>
+          </div>
         </div>
-        <div id="reload-bar"><div id="reload-fill"></div></div>
-        <div class="ammo-hint" id="weapon-active-name">VANDAL // 靜止開槍無偏移</div>
+        <div id="ammo-box">
+          <div class="ammo-numbers">
+            <span id="ammo-cur">25</span>
+            <span class="ammo-sep">/</span>
+            <span id="ammo-max">25</span>
+          </div>
+          <div id="reload-bar"><div id="reload-fill"></div></div>
+          <div class="ammo-hint" id="weapon-active-name">VANDAL // 靜止開槍無偏移</div>
+        </div>
       </div>
 
       <!-- Fire & Reload Action Buttons -->
@@ -211,8 +282,11 @@
         </div>
 
         <div class="start-actions">
+          <button id="btn-start-pvp" class="btn-pvp-start">
+            多人連線對戰大廳 (2~6 人 團隊 / 混戰)
+          </button>
           <button id="btn-start-camera" class="btn-primary">
-            啟動手機相機遊玩 (AI 人形偵測)
+            單人手機相機遊玩 (AI 人形偵測)
           </button>
           <button id="btn-start-sim" class="btn-secondary">
             進入模擬靶場測試 (無需相機 / 桌機推薦)
@@ -299,6 +373,130 @@
             <div class="slider-item checkbox-item">
               <label><input type="checkbox" id="ch-move-err" checked /> 移動時動態擴散</label>
             </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MULTIPLAYER BATTLE LOBBY MODAL -->
+    <div id="modal-pvp" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-backdrop"></div>
+      <div class="modal-panel modal-panel-wide">
+        <div class="modal-header">
+          <h2>多人實境對戰大廳 // PVP BATTLE (2~6 人)</h2>
+          <button class="modal-close" data-close="modal-pvp">✕</button>
+        </div>
+        <div class="modal-body">
+          <!-- VIEW 1: Join / Create Setup -->
+          <div id="pvp-view-setup">
+            <div class="pvp-grid-2">
+              <div class="form-group">
+                <label for="pvp-name">你的特務暱稱</label>
+                <input type="text" id="pvp-name" class="text-input" maxlength="12" placeholder="輸入暱稱（例如：小明）" />
+              </div>
+              <div class="form-group">
+                <label for="pvp-backend">連線引擎</label>
+                <select id="pvp-backend" class="text-input">
+                  <option value="firebase">Firebase 雲端連線（跨手機 / GitHub Pages）</option>
+                  <option value="local">本機多分頁測試（免設定，開兩分頁即測）</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>你的上衣顏色（讓對手鏡頭自動辨識你是誰！）</label>
+              <div id="pvp-shirt-colors" class="shirt-grid"></div>
+            </div>
+
+            <!-- Firebase Config Drawer -->
+            <div id="pvp-fb-box" class="fb-config-box">
+              <div class="fb-header">
+                <span>Firebase Realtime DB：<b id="fb-status-text">尚未設定</b></span>
+                <button id="btn-toggle-fb" class="mini-toggle">展開設定</button>
+              </div>
+              <div id="fb-config-body" class="hidden">
+                <p class="fb-help">
+                  1. 到 <b>console.firebase.google.com</b> 建立免費專案 → 開啟 <b>Realtime Database（測試模式）</b><br />
+                  2. 貼上資料庫網址（<code>https://xxx-default-rtdb.firebaseio.com</code>）或整段 <code>firebaseConfig</code>（也可直接寫進 <code>js/firebase-config.js</code>）
+                </p>
+                <textarea id="fb-config-input" rows="3" placeholder="貼上 Firebase Realtime Database URL 或 firebaseConfig 程式碼..."></textarea>
+                <div class="btn-row">
+                  <button id="btn-save-fb" class="btn-primary-sm">儲存 Firebase 設定</button>
+                  <button id="btn-clear-fb" class="btn-ghost-sm">清除設定</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Create vs Join Split -->
+            <div class="pvp-split">
+              <div class="pvp-card">
+                <h3>建立新房間（當房主）</h3>
+                <div class="form-group">
+                  <label for="pvp-mode">對戰模式</label>
+                  <select id="pvp-mode" class="text-input">
+                    <option value="team">團隊對戰（攻擊方 ATK vs 防守方 DEF）</option>
+                    <option value="ffa">多人混戰（FFA 死鬥，最後存活獲勝）</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="pvp-target-wins">賽制（先達幾勝獲勝）</label>
+                  <select id="pvp-target-wins" class="text-input">
+                    <option value="3">搶 3 勝（快節奏 BO5）</option>
+                    <option value="5" selected>搶 5 勝（特戰經典 BO9）</option>
+                    <option value="7">搶 7 勝（長局對決）</option>
+                  </select>
+                </div>
+                <button id="btn-create-room" class="btn-primary-sm full-w">建立對戰房間</button>
+              </div>
+
+              <div class="pvp-card">
+                <h3>加入朋友的房間</h3>
+                <div class="form-group">
+                  <label for="pvp-join-code">輸入 4 碼房號</label>
+                  <input type="text" id="pvp-join-code" class="text-input code-input" maxlength="6" placeholder="例如：V7K2" />
+                </div>
+                <p class="pvp-small-note">或直接點朋友分享的邀請連結，會自動帶入房號！</p>
+                <button id="btn-join-room" class="btn-secondary-sm full-w">加入房間</button>
+              </div>
+            </div>
+            <div id="pvp-error-msg" class="form-hint error-text"></div>
+          </div>
+
+          <!-- VIEW 2: Active Room Lobby -->
+          <div id="pvp-view-room" class="hidden">
+            <div class="room-banner">
+              <div>
+                <span class="room-label">ROOM CODE // 房號</span>
+                <div class="room-code-big" id="room-code-display">----</div>
+              </div>
+              <div class="room-banner-actions">
+                <button id="btn-copy-invite" class="btn-primary-sm">複製邀請連結</button>
+                <button id="btn-leave-room" class="btn-ghost-sm">離開房間</button>
+              </div>
+            </div>
+
+            <div class="room-meta-line">
+              <span id="room-mode-badge">團隊對戰</span>
+              <span id="room-wins-badge">搶 5 勝</span>
+              <span id="room-count-badge">1 / 6 人</span>
+              <span id="room-backend-badge">Firebase</span>
+            </div>
+
+            <!-- Team Switcher for self -->
+            <div id="room-team-switch" class="team-switch-row">
+              <span>切換你的陣營：</span>
+              <button id="btn-team-atk" class="team-btn team-atk">攻擊方 ATK</button>
+              <button id="btn-team-def" class="team-btn team-def">防守方 DEF</button>
+            </div>
+
+            <div id="room-roster" class="room-roster"></div>
+
+            <div class="room-footer-actions">
+              <button id="btn-start-match" class="btn-primary full-w">開始特戰回合制對戰！</button>
+              <p id="room-wait-hint" class="pvp-small-note hidden">等待房主按下「開始對戰」... 你可以先切換鏡頭與準星！</p>
+              <button id="btn-close-lobby-play" class="btn-ghost-sm full-w" style="margin-top:8px;">暫時收起大廳（保持連線）</button>
+            </div>
+            <div id="pvp-room-msg" class="form-hint"></div>
           </div>
         </div>
       </div>

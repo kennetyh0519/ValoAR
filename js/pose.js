@@ -30,6 +30,12 @@ export class PoseHitboxEngine {
     // Virtual camera pan for Practice Range mode (dragging / mouse move aims the world under the center crosshair)
     this.camPanX = 0;
     this.camPanY = 0;
+
+    // Tiny sampling canvas for torso shirt color recognition in multi-player AR battles
+    this._colorCanvas = document.createElement('canvas');
+    this._colorCanvas.width = 64;
+    this._colorCanvas.height = 36;
+    this._colorCtx = this._colorCanvas.getContext('2d', { willReadFrequently: true });
   }
 
   async initMediaPipe(onStatus) {
@@ -353,6 +359,83 @@ export class PoseHitboxEngine {
       }
     }
     return null;
+  }
+
+  /**
+   * Samples average RGB of a detected target's torso from the live video frame
+   * and matches it to the closest alive opponent's registered shirt color.
+   */
+  matchTargetToOpponent(target, videoEl, canvasW, canvasH, mirror, aliveOpponents, shirtColors) {
+    if (!aliveOpponents || aliveOpponents.length === 0) return null;
+    if (aliveOpponents.length === 1) return aliveOpponents[0];
+    if (!target || target.isSimulated || !target.body || !videoEl || videoEl.readyState < 2) {
+      return aliveOpponents[0];
+    }
+
+    try {
+      const cw = this._colorCanvas.width;
+      const ch = this._colorCanvas.height;
+      this._colorCtx.drawImage(videoEl, 0, 0, cw, ch);
+
+      // Compute torso centroid in screen space -> map back to video normalized space
+      const poly = target.body.poly;
+      const bx = (poly[0].x + poly[1].x + poly[2].x + poly[3].x) / 4;
+      const by = (poly[0].y + poly[1].y + poly[2].y + poly[3].y) / 4;
+
+      const vw = videoEl.videoWidth || 1280;
+      const vh = videoEl.videoHeight || 720;
+      const videoAspect = vw / vh;
+      const canvasAspect = canvasW / canvasH;
+      let drawW, drawH, offsetX, offsetY;
+      if (canvasAspect > videoAspect) {
+        drawW = canvasW;
+        drawH = canvasW / videoAspect;
+        offsetX = 0;
+        offsetY = (canvasH - drawH) / 2;
+      } else {
+        drawH = canvasH;
+        drawW = canvasH * videoAspect;
+        offsetX = (canvasW - drawW) / 2;
+        offsetY = 0;
+      }
+
+      let nx = (bx - offsetX) / drawW;
+      const ny = (by - offsetY) / drawH;
+      if (mirror) nx = 1 - nx;
+
+      const sx = Math.max(2, Math.min(cw - 3, Math.round(nx * cw)));
+      const sy = Math.max(2, Math.min(ch - 3, Math.round(ny * ch)));
+
+      // Sample 5x5 patch around torso center
+      const patch = this._colorCtx.getImageData(sx - 2, sy - 2, 5, 5).data;
+      let r = 0, g = 0, b = 0;
+      const count = patch.length / 4;
+      for (let i = 0; i < patch.length; i += 4) {
+        r += patch[i];
+        g += patch[i + 1];
+        b += patch[i + 2];
+      }
+      r /= count;
+      g /= count;
+      b /= count;
+
+      // Match closest registered opponent shirt color using weighted RGB distance
+      let bestOpp = aliveOpponents[0];
+      let bestDist = Infinity;
+      for (const opp of aliveOpponents) {
+        const swatch = shirtColors.find((c) => c.id === opp.shirtColor);
+        if (!swatch) continue;
+        const [sr, sg, sb] = swatch.rgb;
+        const d = Math.hypot((r - sr) * 1.15, (g - sg) * 1.0, (b - sb) * 1.05);
+        if (d < bestDist) {
+          bestDist = d;
+          bestOpp = opp;
+        }
+      }
+      return bestOpp;
+    } catch {
+      return aliveOpponents[0];
+    }
   }
 
   /**
